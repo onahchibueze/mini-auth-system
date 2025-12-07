@@ -1,11 +1,11 @@
 const jwt = require("jsonwebtoken");
-const { apiKeys } = require("../models/user");
+const pool = require("../config/db");
 require("dotenv").config();
 
-function authMiddleware(req, res, next) {
+async function authMiddleware(req, res, next) {
   const authHeader = req.headers["authorization"];
   if (!authHeader)
-    return res.status(401).json({ message: "Missing auth header" });
+    return res.status(401).json({ message: "No authorization header" });
 
   const [type, token] = authHeader.split(" ");
 
@@ -13,20 +13,31 @@ function authMiddleware(req, res, next) {
     try {
       const user = jwt.verify(token, process.env.JWT_SECRET);
       req.user = user;
-      next();
+      return next();
     } catch (err) {
       return res.status(401).json({ message: "Invalid token" });
     }
-  } else if (type === "Api-Key") {
-    const apiKey = apiKeys.find((k) => k.key === token);
-    if (!apiKey) return res.status(401).json({ message: "Invalid API key" });
-    if (new Date() > new Date(apiKey.expiresAt))
-      return res.status(401).json({ message: "API key expired" });
-    req.service = apiKey.serviceName;
-    next();
-  } else {
-    return res.status(401).json({ message: "Unknown auth type" });
   }
+
+  if (type === "Api-Key") {
+    const result = await pool.query(
+      "SELECT * FROM api_keys WHERE api_key = $1",
+      [token]
+    );
+
+    if (result.rows.length === 0)
+      return res.status(401).json({ message: "Invalid API Key" });
+
+    const keyData = result.rows[0];
+
+    if (new Date() > new Date(keyData.expires_at))
+      return res.status(401).json({ message: "API Key expired" });
+
+    req.service = keyData.service_name;
+    return next();
+  }
+
+  return res.status(401).json({ message: "Unknown auth type" });
 }
 
 module.exports = authMiddleware;
